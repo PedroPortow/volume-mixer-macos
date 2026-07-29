@@ -105,11 +105,10 @@ static OSStatus CleanUp(VMixerSession *session) {
         return noErr;
     }
 
-    OSStatus firstError = noErr;
     if (session->ioProcID && session->aggregateID != kAudioObjectUnknown) {
         OSStatus status = AudioDeviceStop(session->aggregateID, session->ioProcID);
         if (status != noErr) {
-            firstError = status;
+            NSLog(@"Volume Mixer stop failed before detach: %d", status);
         }
         status = AudioDeviceDestroyIOProcID(session->aggregateID, session->ioProcID);
         if (status != noErr) {
@@ -131,7 +130,7 @@ static OSStatus CleanUp(VMixerSession *session) {
         }
         session->tapID = kAudioObjectUnknown;
     }
-    return firstError;
+    return noErr;
 }
 
 VMixerSession *VMixerSessionCreate(
