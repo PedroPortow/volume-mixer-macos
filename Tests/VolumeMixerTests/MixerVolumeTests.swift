@@ -25,10 +25,16 @@ final class MixerVolumeTests: XCTestCase {
 
         let deadline = Date().addingTimeInterval(1)
         repeat {
-            if try CoreAudio.activeOutputProcesses().contains(
+            let process = try CoreAudio.activeOutputProcesses().first(
                 where: { $0.pid == player.processIdentifier }
-            ) {
-                return
+            )
+            if let process {
+                let device = try CoreAudio.defaultOutputDevice()
+                if try CoreAudio.activeOutputApps(on: device).contains(
+                    where: { $0.processIDs.contains(process.objectID) }
+                ) {
+                    return
+                }
             }
             Thread.sleep(forTimeInterval: 0.02)
         } while Date() < deadline && player.isRunning

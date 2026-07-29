@@ -5,47 +5,49 @@ import CoreAudio
 struct AudioProcessInfo {
     let objectID: AudioObjectID
     let pid: pid_t
-    let bundleID: String
+    let appID: String
+    let name: String
+    let icon: NSImage
+    let outputDevices: [AudioObjectID]
+}
+
+struct AudioAppInfo {
+    let id: String
+    let processIDs: [AudioObjectID]
     let name: String
     let icon: NSImage
 
     var volumeKey: String {
-        bundleID.isEmpty ? "name:\(name)" : "bundle:\(bundleID)"
+        id
     }
 }
 
 enum CoreAudio {
     static func activeOutputProcesses() throws -> [AudioProcessInfo] {
-        var address = propertyAddress(kAudioHardwarePropertyProcessObjectList)
-        var size: UInt32 = 0
-        try check(AudioObjectGetPropertyDataSize(
+        try objectIDsProperty(
             AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size
-        ))
-
-        var objectIDs = [AudioObjectID](
-            repeating: kAudioObjectUnknown,
-            count: Int(size) / MemoryLayout<AudioObjectID>.stride
+            kAudioHardwarePropertyProcessObjectList
         )
-        try objectIDs.withUnsafeMutableBytes { bytes in
-            try check(AudioObjectGetPropertyData(
-                AudioObjectID(kAudioObjectSystemObject),
-                &address,
-                0,
-                nil,
-                &size,
-                bytes.baseAddress!
-            ))
-        }
-
-        return objectIDs.compactMap(processInfo)
+        .compactMap(processInfo)
             .filter { $0.pid != ProcessInfo.processInfo.processIdentifier }
-            .sorted {
-                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
+    }
+
+    static func activeOutputApps(on deviceID: AudioObjectID) throws -> [AudioAppInfo] {
+        Dictionary(
+            grouping: try activeOutputProcesses().filter {
+                $0.outputDevices.contains(deviceID)
+            },
+            by: \.appID
+        )
+        .map { appID, processes in
+            let first = processes[0]
+            return AudioAppInfo(
+                id: appID,
+                processIDs: processes.map(\.objectID).sorted(),
+                name: first.name,
+                icon: first.icon
+            )
+        }
     }
 
     static func defaultOutputDevice() throws -> AudioObjectID {
@@ -63,23 +65,93 @@ enum CoreAudio {
         }
 
         let runningApp = NSRunningApplication(processIdentifier: pid)
-        let bundleID = (try? stringProperty(objectID, kAudioProcessPropertyBundleID))
+        let processBundleID = (try? stringProperty(
+            objectID,
+            kAudioProcessPropertyBundleID
+        ))
             ?? runningApp?.bundleIdentifier
             ?? ""
-        let name = runningApp?.localizedName
-            ?? (bundleID.isEmpty ? "Process \(pid)" : bundleID)
-        let icon = runningApp?.icon ?? NSImage(
+        let hostURL = outermostAppURL(runningApp?.bundleURL)
+        let hostBundle = hostURL.flatMap(Bundle.init(url:))
+        let hostBundleID = hostBundle?.bundleIdentifier ?? processBundleID
+        let name = (hostBundle?.object(
+            forInfoDictionaryKey: "CFBundleDisplayName"
+        ) as? String)
+            ?? (hostBundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? runningApp?.localizedName
+            ?? (processBundleID.isEmpty ? "Process \(pid)" : processBundleID)
+        let icon = hostURL.map {
+            NSWorkspace.shared.icon(forFile: $0.path)
+        } ?? runningApp?.icon ?? NSImage(
             systemSymbolName: "speaker.wave.2.fill",
             accessibilityDescription: nil
         )!
+        let outputDevices = (try? objectIDsProperty(
+            objectID,
+            kAudioProcessPropertyDevices,
+            scope: kAudioObjectPropertyScopeOutput
+        )) ?? []
 
         return AudioProcessInfo(
             objectID: objectID,
             pid: pid,
-            bundleID: bundleID,
+            appID: hostBundleID.isEmpty
+                ? "pid:\(pid)"
+                : "bundle:\(hostBundleID)",
             name: name,
-            icon: icon
+            icon: icon,
+            outputDevices: outputDevices
         )
+    }
+
+    private static func outermostAppURL(_ bundleURL: URL?) -> URL? {
+        guard let bundleURL else {
+            return nil
+        }
+
+        var candidate = URL(fileURLWithPath: "/")
+        for component in bundleURL.pathComponents.dropFirst() {
+            candidate.appendPathComponent(component)
+            if candidate.pathExtension == "app" {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private static func objectIDsProperty(
+        _ objectID: AudioObjectID,
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+    ) throws -> [AudioObjectID] {
+        var address = propertyAddress(selector, scope: scope)
+        var size: UInt32 = 0
+        try check(AudioObjectGetPropertyDataSize(
+            objectID,
+            &address,
+            0,
+            nil,
+            &size
+        ))
+        guard size > 0 else {
+            return []
+        }
+
+        var values = [AudioObjectID](
+            repeating: kAudioObjectUnknown,
+            count: Int(size) / MemoryLayout<AudioObjectID>.stride
+        )
+        try values.withUnsafeMutableBytes { bytes in
+            try check(AudioObjectGetPropertyData(
+                objectID,
+                &address,
+                0,
+                nil,
+                &size,
+                bytes.baseAddress!
+            ))
+        }
+        return values
     }
 
     private static func pidProperty(_ objectID: AudioObjectID) throws -> pid_t {
@@ -136,11 +208,12 @@ enum CoreAudio {
     }
 
     private static func propertyAddress(
-        _ selector: AudioObjectPropertySelector
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
     ) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(
             mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
     }

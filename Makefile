@@ -12,4 +12,3 @@ test:
 
 clean:
 	swift package clean
-

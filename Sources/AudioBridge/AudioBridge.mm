@@ -100,39 +100,60 @@ static OSStatus MixerIOProc(
     return noErr;
 }
 
-static void CleanUp(VMixerSession *session) {
+static OSStatus CleanUp(VMixerSession *session) {
     if (!session) {
-        return;
+        return noErr;
     }
+
+    OSStatus firstError = noErr;
     if (session->ioProcID && session->aggregateID != kAudioObjectUnknown) {
-        AudioDeviceStop(session->aggregateID, session->ioProcID);
-        AudioDeviceDestroyIOProcID(session->aggregateID, session->ioProcID);
+        OSStatus status = AudioDeviceStop(session->aggregateID, session->ioProcID);
+        if (status != noErr) {
+            firstError = status;
+        }
+        status = AudioDeviceDestroyIOProcID(session->aggregateID, session->ioProcID);
+        if (status != noErr) {
+            return status;
+        }
         session->ioProcID = nullptr;
     }
     if (session->aggregateID != kAudioObjectUnknown) {
-        AudioHardwareDestroyAggregateDevice(session->aggregateID);
+        OSStatus status = AudioHardwareDestroyAggregateDevice(session->aggregateID);
+        if (status != noErr) {
+            return status;
+        }
         session->aggregateID = kAudioObjectUnknown;
     }
     if (session->tapID != kAudioObjectUnknown) {
-        AudioHardwareDestroyProcessTap(session->tapID);
+        OSStatus status = AudioHardwareDestroyProcessTap(session->tapID);
+        if (status != noErr) {
+            return status;
+        }
         session->tapID = kAudioObjectUnknown;
     }
+    return firstError;
 }
 
 VMixerSession *VMixerSessionCreate(
-    AudioObjectID processID,
+    const AudioObjectID *processIDs,
+    UInt32 processCount,
     float gain,
     OSStatus *outStatus
 ) {
     OSStatus status = noErr;
     CFStringRef rawDeviceUID = nullptr;
+    AudioObjectID outputDevice = kAudioObjectUnknown;
     auto *session = new VMixerSession;
     session->gain.store(
         std::min(std::max(gain, 0.0f), 1.0f),
         std::memory_order_relaxed
     );
+    if (!processIDs || processCount == 0) {
+        status = kAudioHardwareIllegalOperationError;
+        goto failed;
+    }
 
-    const AudioObjectID outputDevice = VMixerDefaultOutputDevice(&status);
+    outputDevice = VMixerDefaultOutputDevice(&status);
     if (status != noErr || outputDevice == kAudioObjectUnknown) {
         goto failed;
     }
@@ -145,13 +166,19 @@ VMixerSession *VMixerSessionCreate(
     @autoreleasepool {
         NSString *deviceUID = CFBridgingRelease(rawDeviceUID);
         rawDeviceUID = nullptr;
+        NSMutableArray<NSNumber *> *processList = [
+            NSMutableArray arrayWithCapacity:processCount
+        ];
+        for (UInt32 index = 0; index < processCount; ++index) {
+            [processList addObject:@(processIDs[index])];
+        }
 
         CATapDescription *tapDescription = [[CATapDescription alloc]
-            initWithProcesses:@[@(processID)]
+            initWithProcesses:processList
             andDeviceUID:deviceUID
             withStream:0
         ];
-        tapDescription.name = [NSString stringWithFormat:@"Volume Mixer %u", processID];
+        tapDescription.name = [NSString stringWithFormat:@"Volume Mixer %u", processIDs[0]];
         tapDescription.privateTap = YES;
         tapDescription.muteBehavior = CATapMutedWhenTapped;
 
@@ -171,8 +198,10 @@ VMixerSession *VMixerSessionCreate(
             &formatSize,
             &tapFormat
         );
+        if (status != noErr) {
+            goto failed;
+        }
         if (
-            status != noErr ||
             tapFormat.mFormatID != kAudioFormatLinearPCM ||
             !(tapFormat.mFormatFlags & kAudioFormatFlagIsFloat) ||
             tapFormat.mBitsPerChannel != 32
@@ -190,13 +219,16 @@ VMixerSession *VMixerSessionCreate(
 
         NSDictionary *description = @{
             @kAudioAggregateDeviceNameKey:
-                [NSString stringWithFormat:@"Volume Mixer %u", processID],
+                [NSString stringWithFormat:@"Volume Mixer %u", processIDs[0]],
             @kAudioAggregateDeviceUIDKey: NSUUID.UUID.UUIDString,
             @kAudioAggregateDeviceIsPrivateKey: @YES,
             @kAudioAggregateDeviceTapAutoStartKey: @YES,
             @kAudioAggregateDeviceMainSubDeviceKey: deviceUID,
             @kAudioAggregateDeviceSubDeviceListKey: @[
-                @{ @kAudioSubDeviceUIDKey: deviceUID }
+                @{
+                    @kAudioSubDeviceUIDKey: deviceUID,
+                    @kAudioSubDeviceInputChannelsKey: @0
+                }
             ],
             @kAudioAggregateDeviceTapListKey: @[
                 @{
@@ -239,8 +271,12 @@ failed:
     if (rawDeviceUID) {
         CFRelease(rawDeviceUID);
     }
-    CleanUp(session);
-    delete session;
+    OSStatus cleanupStatus = CleanUp(session);
+    if (cleanupStatus == noErr) {
+        delete session;
+    } else {
+        NSLog(@"Volume Mixer cleanup failed: %d", cleanupStatus);
+    }
     if (outStatus) {
         *outStatus = status;
     }
@@ -256,7 +292,10 @@ void VMixerSessionSetGain(VMixerSession *session, float gain) {
     }
 }
 
-void VMixerSessionDestroy(VMixerSession *session) {
-    CleanUp(session);
-    delete session;
+OSStatus VMixerSessionDestroy(VMixerSession *session) {
+    OSStatus status = CleanUp(session);
+    if (status == noErr) {
+        delete session;
+    }
+    return status;
 }

@@ -5,7 +5,7 @@ import CoreAudio
 import Foundation
 
 struct MixerApp: Identifiable {
-    let id: AudioObjectID
+    let id: String
     let name: String
     let icon: NSImage
     let volume: Float
@@ -24,9 +24,10 @@ final class MixerStore: ObservableObject {
     @Published private(set) var apps: [MixerApp] = []
     @Published private(set) var discoveryError: String?
 
-    private var processes: [AudioObjectID: AudioProcessInfo] = [:]
-    private var sessions: [AudioObjectID: OpaquePointer] = [:]
-    private var errors: [AudioObjectID: String] = [:]
+    private var audioApps: [String: AudioAppInfo] = [:]
+    private var sessions: [String: OpaquePointer] = [:]
+    private var sessionProcessIDs: [String: [AudioObjectID]] = [:]
+    private var errors: [String: String] = [:]
     private var timer: Timer?
     private var outputDevice = kAudioObjectUnknown
     private var savedVolumes: [String: Double]
@@ -46,32 +47,34 @@ final class MixerStore: ObservableObject {
 
     deinit {
         timer?.invalidate()
-        sessions.values.forEach(VMixerSessionDestroy)
+        for session in sessions.values {
+            _ = VMixerSessionDestroy(session)
+        }
     }
 
-    func setVolume(for processID: AudioObjectID, to rawValue: Double) {
-        guard let process = processes[processID] else {
+    func setVolume(for appID: String, to rawValue: Double) {
+        guard let app = audioApps[appID] else {
             return
         }
 
         let volume = MixerVolume.normalized(rawValue)
         if volume == 1 {
-            savedVolumes.removeValue(forKey: process.volumeKey)
+            savedVolumes.removeValue(forKey: app.volumeKey)
         } else {
-            savedVolumes[process.volumeKey] = Double(volume)
+            savedVolumes[app.volumeKey] = Double(volume)
         }
         UserDefaults.standard.set(savedVolumes, forKey: "appVolumes")
 
-        apply(volume, to: process)
+        apply(volume, to: app)
         publishApps()
     }
 
-    func retry(_ processID: AudioObjectID) {
-        guard let process = processes[processID] else {
+    func retry(_ appID: String) {
+        guard let app = audioApps[appID] else {
             return
         }
-        errors.removeValue(forKey: processID)
-        apply(volume(for: process), to: process)
+        errors.removeValue(forKey: appID)
+        apply(volume(for: app), to: app)
         publishApps()
     }
 
@@ -87,7 +90,7 @@ final class MixerStore: ObservableObject {
     private func refresh() {
         do {
             let currentOutput = try CoreAudio.defaultOutputDevice()
-            let activeProcesses = try CoreAudio.activeOutputProcesses()
+            let activeApps = try CoreAudio.activeOutputApps(on: currentOutput)
             discoveryError = nil
 
             if outputDevice != kAudioObjectUnknown, outputDevice != currentOutput {
@@ -95,17 +98,17 @@ final class MixerStore: ObservableObject {
             }
             outputDevice = currentOutput
 
-            let currentIDs = Set(activeProcesses.map(\.objectID))
-            for processID in sessions.keys where !currentIDs.contains(processID) {
-                stopSession(processID)
+            let currentIDs = Set(activeApps.map(\.id))
+            for appID in Array(sessions.keys) where !currentIDs.contains(appID) {
+                _ = stopSession(appID)
             }
             errors = errors.filter { currentIDs.contains($0.key) }
-            processes = Dictionary(
-                uniqueKeysWithValues: activeProcesses.map { ($0.objectID, $0) }
+            audioApps = Dictionary(
+                uniqueKeysWithValues: activeApps.map { ($0.id, $0) }
             )
 
-            for process in activeProcesses {
-                apply(volume(for: process), to: process)
+            for app in activeApps {
+                apply(volume(for: app), to: app)
             }
             publishApps()
         } catch {
@@ -113,53 +116,76 @@ final class MixerStore: ObservableObject {
         }
     }
 
-    private func apply(_ volume: Float, to process: AudioProcessInfo) {
+    private func apply(_ volume: Float, to app: AudioAppInfo) {
         if volume == 1 {
-            stopSession(process.objectID)
-            errors.removeValue(forKey: process.objectID)
+            if stopSession(app.id) {
+                errors.removeValue(forKey: app.id)
+            }
             return
         }
 
-        if let session = sessions[process.objectID] {
-            VMixerSessionSetGain(session, volume)
-            return
+        if let session = sessions[app.id] {
+            if sessionProcessIDs[app.id] == app.processIDs {
+                VMixerSessionSetGain(session, volume)
+                return
+            }
+            guard stopSession(app.id) else {
+                return
+            }
         }
 
         var status: OSStatus = noErr
-        if let session = VMixerSessionCreate(process.objectID, volume, &status) {
-            sessions[process.objectID] = session
-            errors.removeValue(forKey: process.objectID)
+        let session = app.processIDs.withUnsafeBufferPointer {
+            VMixerSessionCreate(
+                $0.baseAddress,
+                UInt32($0.count),
+                volume,
+                &status
+            )
+        }
+        if let session {
+            sessions[app.id] = session
+            sessionProcessIDs[app.id] = app.processIDs
+            errors.removeValue(forKey: app.id)
         } else {
-            errors[process.objectID] = AudioError(status).localizedDescription
+            errors[app.id] = AudioError(status).localizedDescription
         }
     }
 
-    private func stopSession(_ processID: AudioObjectID) {
-        guard let session = sessions.removeValue(forKey: processID) else {
-            return
+    @discardableResult
+    private func stopSession(_ appID: String) -> Bool {
+        guard let session = sessions[appID] else {
+            return true
         }
-        VMixerSessionDestroy(session)
+        let status = VMixerSessionDestroy(session)
+        guard status == noErr else {
+            errors[appID] = "Could not stop audio route: \(AudioError(status).localizedDescription)"
+            return false
+        }
+        sessions.removeValue(forKey: appID)
+        sessionProcessIDs.removeValue(forKey: appID)
+        return true
     }
 
     private func stopAllSessions() {
-        let activeSessions = sessions.values
-        sessions.removeAll()
-        activeSessions.forEach(VMixerSessionDestroy)
+        for appID in Array(sessions.keys) {
+            _ = stopSession(appID)
+        }
     }
 
-    private func volume(for process: AudioProcessInfo) -> Float {
-        MixerVolume.normalized(savedVolumes[process.volumeKey] ?? 1)
+    private func volume(for app: AudioAppInfo) -> Float {
+        MixerVolume.normalized(savedVolumes[app.volumeKey] ?? 1)
     }
 
     private func publishApps() {
-        apps = processes.values
-            .map { process in
+        apps = audioApps.values
+            .map { app in
                 MixerApp(
-                    id: process.objectID,
-                    name: process.name,
-                    icon: process.icon,
-                    volume: volume(for: process),
-                    error: errors[process.objectID]
+                    id: app.id,
+                    name: app.name,
+                    icon: app.icon,
+                    volume: volume(for: app),
+                    error: errors[app.id]
                 )
             }
             .sorted {
