@@ -8,6 +8,8 @@
     <string>VolumeMixer</string>
     <key>CFBundleIdentifier</key>
     <string>dev.porto.VolumeMixer</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
