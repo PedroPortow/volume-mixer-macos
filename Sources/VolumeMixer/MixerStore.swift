@@ -26,6 +26,13 @@ enum MixerVolume {
         return clamped >= 0.995 ? 1 : Float(clamped)
     }
 
+    /// A slider position maps to amplitude, where half-way is only about 6 dB
+    /// down and barely sounds quieter. Squaring approximates a fader taper, so
+    /// half-way lands near -12 dB.
+    static func gain(for position: Float) -> Float {
+        position * position
+    }
+
     /// Volumes keyed by pid cannot be matched to the same app again, and a
     /// recycled pid would inherit a stranger's volume, so only bundles persist.
     static func persistable(_ volumes: [String: Double]) -> [String: Double] {
@@ -192,7 +199,7 @@ final class MixerStore: ObservableObject {
 
         if let session = sessions[app.id] {
             if sessionProcessIDs[app.id] == app.processIDs {
-                VMixerSessionSetGain(session, volume)
+                VMixerSessionSetGain(session, MixerVolume.gain(for: volume))
                 return
             }
             guard stopSession(app.id) else {
@@ -205,7 +212,7 @@ final class MixerStore: ObservableObject {
             VMixerSessionCreate(
                 $0.baseAddress,
                 UInt32($0.count),
-                volume,
+                MixerVolume.gain(for: volume),
                 &status
             )
         }

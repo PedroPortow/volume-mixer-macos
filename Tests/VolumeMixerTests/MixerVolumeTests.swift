@@ -10,6 +10,12 @@ final class MixerVolumeTests: XCTestCase {
         XCTAssertEqual(MixerVolume.normalized(2), 1)
     }
 
+    func testGainTaperKeepsTheEndsAndDipsTheMiddle() {
+        XCTAssertEqual(MixerVolume.gain(for: 0), 0)
+        XCTAssertEqual(MixerVolume.gain(for: 1), 1)
+        XCTAssertEqual(MixerVolume.gain(for: 0.5), 0.25, accuracy: 0.0001)
+    }
+
     func testOnlyBundleKeyedVolumesPersist() {
         XCTAssertEqual(
             MixerVolume.persistable([
