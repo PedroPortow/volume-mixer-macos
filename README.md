@@ -22,8 +22,9 @@ xcode-select --install
 make install
 ```
 
-This installs Volume Mixer in `~/Applications` and launches it. Because the app
-is built locally, no Apple Developer account or signing credentials are needed.
+This installs Volume Mixer in `/Applications` and launches it. macOS may ask
+for your administrator password while copying the app. Because it is built
+locally, no Apple Developer account or signing credentials are needed.
 
 Open the menu-bar icon and lower an app's slider. The first time, macOS asks
 for System Audio Recording permission. Volume Mixer processes audio in memory;
@@ -61,7 +62,7 @@ The integration test uses the Mac's real audio output and is skipped on CI.
 
 ## Uninstall
 
-Quit Volume Mixer and move `~/Applications/VolumeMixer.app` to the Trash. Its
+Quit Volume Mixer and move `/Applications/VolumeMixer.app` to the Trash. Its
 optional permission can then be removed in System Settings.
 
 ## License

@@ -8,9 +8,8 @@ build:
 	VERSION="$(VERSION)" BUILD_NUMBER="$(BUILD_NUMBER)" ./scripts/package-app.sh
 
 install: build
-	mkdir -p "$(HOME)/Applications"
-	ditto build/VolumeMixer.app "$(HOME)/Applications/VolumeMixer.app"
-	open "$(HOME)/Applications/VolumeMixer.app"
+	sudo ditto build/VolumeMixer.app /Applications/VolumeMixer.app
+	open /Applications/VolumeMixer.app
 
 run: build
 	open build/VolumeMixer.app
