@@ -42,8 +42,11 @@ final class MixerStore: ObservableObject {
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) {
             [weak self] _ in
+            guard let self else {
+                return
+            }
             Task { @MainActor in
-                self?.refresh()
+                self.refresh()
             }
         }
     }
