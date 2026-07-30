@@ -131,7 +131,9 @@ enum CoreAudio {
         return metadata
     }
 
-    private static func outermostAppURL(_ bundleURL: URL?) -> URL? {
+    /// Helper processes live inside their host app, so the first `.app` on the
+    /// path is what groups them under one entry.
+    nonisolated static func outermostAppURL(_ bundleURL: URL?) -> URL? {
         guard let bundleURL else {
             return nil
         }

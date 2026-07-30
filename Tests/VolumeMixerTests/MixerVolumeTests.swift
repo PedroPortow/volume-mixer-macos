@@ -10,6 +10,27 @@ final class MixerVolumeTests: XCTestCase {
         XCTAssertEqual(MixerVolume.normalized(2), 1)
     }
 
+    func testHelperProcessesResolveToTheirHostApp() {
+        XCTAssertEqual(
+            CoreAudio.outermostAppURL(URL(fileURLWithPath: """
+            /Applications/Google Chrome.app/Contents/Frameworks/\
+            Google Chrome Framework.framework/Versions/1/Helpers/\
+            Google Chrome Helper.app
+            """))?.path,
+            "/Applications/Google Chrome.app"
+        )
+        XCTAssertEqual(
+            CoreAudio.outermostAppURL(
+                URL(fileURLWithPath: "/System/Applications/Music.app")
+            )?.path,
+            "/System/Applications/Music.app"
+        )
+        XCTAssertNil(
+            CoreAudio.outermostAppURL(URL(fileURLWithPath: "/usr/bin/afplay"))
+        )
+        XCTAssertNil(CoreAudio.outermostAppURL(nil))
+    }
+
     func testGainTaperKeepsTheEndsAndDipsTheMiddle() {
         XCTAssertEqual(MixerVolume.gain(for: 0), 0)
         XCTAssertEqual(MixerVolume.gain(for: 1), 1)
