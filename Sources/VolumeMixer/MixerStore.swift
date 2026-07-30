@@ -16,7 +16,6 @@ struct MixerApp: Identifiable, Equatable {
             && lhs.name == rhs.name
             && lhs.volume == rhs.volume
             && lhs.error == rhs.error
-            && lhs.icon === rhs.icon
     }
 }
 
@@ -120,7 +119,9 @@ final class MixerStore: ObservableObject {
         } else {
             savedVolumes[app.volumeKey] = Double(volume)
         }
-        apply(volume, to: app)
+        if errors[appID] == nil || sessions[appID] != nil || volume == 1 {
+            apply(volume, to: app)
+        }
         publishApps()
     }
 
@@ -167,9 +168,15 @@ final class MixerStore: ObservableObject {
                 _ = stopSession(appID)
             }
             errors = errors.filter { currentIDs.contains($0.key) }
-            audioApps = Dictionary(
+            let updatedAudioApps = Dictionary(
                 uniqueKeysWithValues: activeApps.map { ($0.id, $0) }
             )
+            for (appID, previousApp) in audioApps where appID.hasPrefix("pid:") {
+                if updatedAudioApps[appID]?.processIDs != previousApp.processIDs {
+                    savedVolumes.removeValue(forKey: appID)
+                }
+            }
+            audioApps = updatedAudioApps
 
             // A failed app keeps its error until the user retries; retrying here
             // would hammer Core Audio once per refresh.

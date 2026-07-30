@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import XCTest
 @testable import VolumeMixer
@@ -45,6 +46,25 @@ final class MixerVolumeTests: XCTestCase {
             ]),
             ["bundle:com.apple.Music": 0.4]
         )
+    }
+
+    func testAppEqualityDoesNotDependOnIconInstance() {
+        let first = MixerApp(
+            id: "pid:1234",
+            name: "afplay",
+            icon: NSImage(size: NSSize(width: 16, height: 16)),
+            volume: 0.5,
+            error: nil
+        )
+        let second = MixerApp(
+            id: "pid:1234",
+            name: "afplay",
+            icon: NSImage(size: NSSize(width: 16, height: 16)),
+            volume: 0.5,
+            error: nil
+        )
+
+        XCTAssertEqual(first, second)
     }
 
     func testAudioErrorsExplainActionableFailures() {
