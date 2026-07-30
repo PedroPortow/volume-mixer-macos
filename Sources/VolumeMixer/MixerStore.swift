@@ -17,6 +17,12 @@ enum MixerVolume {
         let clamped = min(max(value, 0), 1)
         return clamped >= 0.995 ? 1 : Float(clamped)
     }
+
+    /// Volumes keyed by pid cannot be matched to the same app again, and a
+    /// recycled pid would inherit a stranger's volume, so only bundles persist.
+    static func persistable(_ volumes: [String: Double]) -> [String: Double] {
+        volumes.filter { $0.key.hasPrefix("bundle:") }
+    }
 }
 
 @MainActor
@@ -36,10 +42,23 @@ final class MixerStore: ObservableObject {
     private var savedVolumes: [String: Double]
 
     init() {
-        savedVolumes = UserDefaults.standard.dictionary(
-            forKey: "appVolumes"
-        ) as? [String: Double] ?? [:]
+        savedVolumes = MixerVolume.persistable(
+            UserDefaults.standard.dictionary(
+                forKey: "appVolumes"
+            ) as? [String: Double] ?? [:]
+        )
         refresh()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            // Terminating does not wait for a Task, and a leaked tap mutes the
+            // app it captures, so tear the sessions down synchronously.
+            MainActor.assumeIsolated {
+                self?.stopAllSessions()
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) {
             [weak self] _ in
             guard let self else {
@@ -69,7 +88,10 @@ final class MixerStore: ObservableObject {
         } else {
             savedVolumes[app.volumeKey] = Double(volume)
         }
-        UserDefaults.standard.set(savedVolumes, forKey: "appVolumes")
+        UserDefaults.standard.set(
+            MixerVolume.persistable(savedVolumes),
+            forKey: "appVolumes"
+        )
 
         apply(volume, to: app)
         publishApps()
@@ -113,7 +135,9 @@ final class MixerStore: ObservableObject {
                 uniqueKeysWithValues: activeApps.map { ($0.id, $0) }
             )
 
-            for app in activeApps {
+            // A failed app keeps its error until the user retries; retrying here
+            // would hammer Core Audio once per refresh.
+            for app in activeApps where errors[app.id] == nil {
                 apply(volume(for: app), to: app)
             }
             publishApps()

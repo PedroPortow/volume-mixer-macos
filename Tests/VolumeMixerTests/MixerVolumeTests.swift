@@ -10,6 +10,16 @@ final class MixerVolumeTests: XCTestCase {
         XCTAssertEqual(MixerVolume.normalized(2), 1)
     }
 
+    func testOnlyBundleKeyedVolumesPersist() {
+        XCTAssertEqual(
+            MixerVolume.persistable([
+                "bundle:com.apple.Music": 0.4,
+                "pid:1234": 0.7
+            ]),
+            ["bundle:com.apple.Music": 0.4]
+        )
+    }
+
     func testAudioErrorsExplainActionableFailures() {
         XCTAssertEqual(
             AudioError(kAudioDevicePermissionsError).errorDescription,

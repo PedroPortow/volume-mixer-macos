@@ -58,9 +58,13 @@ enum CoreAudio {
     }
 
     private static func processInfo(_ objectID: AudioObjectID) -> AudioProcessInfo? {
-        guard (try? uint32Property(objectID, kAudioProcessPropertyIsRunningOutput)) != 0,
-              let pid = try? pidProperty(objectID),
-              pid > 0 else {
+        guard let isRunningOutput = try? uint32Property(
+            objectID,
+            kAudioProcessPropertyIsRunningOutput
+        ),
+            isRunningOutput != 0,
+            let pid = try? pidProperty(objectID),
+            pid > 0 else {
             return nil
         }
 
