@@ -105,6 +105,7 @@ static OSStatus CleanUp(VMixerSession *session) {
         return noErr;
     }
 
+    OSStatus firstError = noErr;
     if (session->ioProcID && session->aggregateID != kAudioObjectUnknown) {
         OSStatus status = AudioDeviceStop(session->aggregateID, session->ioProcID);
         if (status != noErr) {
@@ -112,25 +113,40 @@ static OSStatus CleanUp(VMixerSession *session) {
         }
         status = AudioDeviceDestroyIOProcID(session->aggregateID, session->ioProcID);
         if (status != noErr) {
-            return status;
+            firstError = status;
+        } else {
+            session->ioProcID = nullptr;
         }
-        session->ioProcID = nullptr;
     }
     if (session->aggregateID != kAudioObjectUnknown) {
         OSStatus status = AudioHardwareDestroyAggregateDevice(session->aggregateID);
         if (status != noErr) {
-            return status;
+            if (firstError == noErr) {
+                firstError = status;
+            }
+        } else {
+            session->aggregateID = kAudioObjectUnknown;
+            session->ioProcID = nullptr;
         }
-        session->aggregateID = kAudioObjectUnknown;
     }
     if (session->tapID != kAudioObjectUnknown) {
         OSStatus status = AudioHardwareDestroyProcessTap(session->tapID);
         if (status != noErr) {
-            return status;
+            if (firstError == noErr) {
+                firstError = status;
+            }
+        } else {
+            session->tapID = kAudioObjectUnknown;
         }
-        session->tapID = kAudioObjectUnknown;
     }
-    return noErr;
+    if (
+        !session->ioProcID &&
+        session->aggregateID == kAudioObjectUnknown &&
+        session->tapID == kAudioObjectUnknown
+    ) {
+        return noErr;
+    }
+    return firstError;
 }
 
 VMixerSession *VMixerSessionCreate(

@@ -23,6 +23,9 @@ enum MixerVolume {
 final class MixerStore: ObservableObject {
     @Published private(set) var apps: [MixerApp] = []
     @Published private(set) var discoveryError: String?
+    @Published private(set) var hasCompletedFirstMix = UserDefaults.standard.bool(
+        forKey: "hasCompletedFirstMix"
+    )
 
     private var audioApps: [String: AudioAppInfo] = [:]
     private var sessions: [String: OpaquePointer] = [:]
@@ -147,6 +150,10 @@ final class MixerStore: ObservableObject {
             sessions[app.id] = session
             sessionProcessIDs[app.id] = app.processIDs
             errors.removeValue(forKey: app.id)
+            if !hasCompletedFirstMix {
+                hasCompletedFirstMix = true
+                UserDefaults.standard.set(true, forKey: "hasCompletedFirstMix")
+            }
         } else {
             errors[app.id] = AudioError(status).localizedDescription
         }

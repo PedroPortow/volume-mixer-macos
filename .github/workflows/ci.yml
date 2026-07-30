@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test
+      - name: Package
+        run: make build
+      - name: Verify app bundle
+        run: |
+          plutil -lint build/VolumeMixer.app/Contents/Info.plist
+          codesign --verify --deep --strict build/VolumeMixer.app

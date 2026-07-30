@@ -44,6 +44,20 @@ struct MixerView: View {
                 .frame(maxHeight: 420)
             }
 
+            if !store.hasCompletedFirstMix, !store.apps.isEmpty {
+                Divider()
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "lock.shield")
+                        .accessibilityHidden(true)
+                    Text(
+                        "Lower a slider to begin. macOS will ask for System Audio Recording permission."
+                    )
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(12)
+            }
+
             Divider()
 
             HStack {
@@ -73,6 +87,7 @@ private struct MixerRow: View {
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
@@ -91,6 +106,8 @@ private struct MixerRow: View {
                     ),
                     in: 0...1
                 )
+                .accessibilityLabel("\(app.name) volume")
+                .accessibilityValue("\(Int((app.volume * 100).rounded())) percent")
 
                 if let error = app.error {
                     HStack {
@@ -98,6 +115,7 @@ private struct MixerRow: View {
                             .font(.caption)
                             .foregroundStyle(.red)
                             .lineLimit(1)
+                            .help(error)
                         Spacer()
                         Button("Retry") {
                             store.retry(app.id)

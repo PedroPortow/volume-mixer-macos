@@ -1,3 +1,4 @@
+import CoreAudio
 import XCTest
 @testable import VolumeMixer
 
@@ -9,7 +10,23 @@ final class MixerVolumeTests: XCTestCase {
         XCTAssertEqual(MixerVolume.normalized(2), 1)
     }
 
+    func testAudioErrorsExplainActionableFailures() {
+        XCTAssertEqual(
+            AudioError(kAudioDevicePermissionsError).errorDescription,
+            "Allow System Audio Recording in Privacy & Security."
+        )
+        XCTAssertEqual(
+            AudioError(kAudioHardwareUnsupportedOperationError).errorDescription,
+            "Choose another output device; this device’s audio format is not supported."
+        )
+    }
+
     func testDiscoversAProcessProducingAudio() throws {
+        try XCTSkipIf(
+            ProcessInfo.processInfo.environment["CI"] != nil,
+            "Requires a real macOS audio output device"
+        )
+
         let player = Process()
         player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
         player.arguments = [

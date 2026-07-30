@@ -233,6 +233,15 @@ struct AudioError: LocalizedError {
     }
 
     var errorDescription: String? {
+        switch status {
+        case kAudioDevicePermissionsError:
+            return "Allow System Audio Recording in Privacy & Security."
+        case kAudioHardwareUnsupportedOperationError:
+            return "Choose another output device; this device’s audio format is not supported."
+        default:
+            break
+        }
+
         let bits = UInt32(bitPattern: status)
         let bytes = [
             UInt8((bits >> 24) & 0xff),
