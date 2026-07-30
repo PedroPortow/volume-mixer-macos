@@ -22,7 +22,18 @@ struct AudioAppInfo {
     }
 }
 
+private struct AppMetadata {
+    let bundleID: String?
+    let name: String?
+    let icon: NSImage
+}
+
+@MainActor
 enum CoreAudio {
+    /// Reading a bundle and its icon hits the disk, so the result is kept for
+    /// the lifetime of the app. Bounded by the number of apps that play audio.
+    private static var metadataCache: [String: AppMetadata] = [:]
+
     static func activeOutputProcesses() throws -> [AudioProcessInfo] {
         try objectIDsProperty(
             AudioObjectID(kAudioObjectSystemObject),
@@ -75,18 +86,12 @@ enum CoreAudio {
         ))
             ?? runningApp?.bundleIdentifier
             ?? ""
-        let hostURL = outermostAppURL(runningApp?.bundleURL)
-        let hostBundle = hostURL.flatMap(Bundle.init(url:))
-        let hostBundleID = hostBundle?.bundleIdentifier ?? processBundleID
-        let name = (hostBundle?.object(
-            forInfoDictionaryKey: "CFBundleDisplayName"
-        ) as? String)
-            ?? (hostBundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+        let metadata = outermostAppURL(runningApp?.bundleURL).map(appMetadata)
+        let hostBundleID = metadata?.bundleID ?? processBundleID
+        let name = metadata?.name
             ?? runningApp?.localizedName
             ?? (processBundleID.isEmpty ? "Process \(pid)" : processBundleID)
-        let icon = hostURL.map {
-            NSWorkspace.shared.icon(forFile: $0.path)
-        } ?? runningApp?.icon ?? NSImage(
+        let icon = metadata?.icon ?? runningApp?.icon ?? NSImage(
             systemSymbolName: "speaker.wave.2.fill",
             accessibilityDescription: nil
         )!
@@ -106,6 +111,24 @@ enum CoreAudio {
             icon: icon,
             outputDevices: outputDevices
         )
+    }
+
+    private static func appMetadata(_ hostURL: URL) -> AppMetadata {
+        if let cached = metadataCache[hostURL.path] {
+            return cached
+        }
+
+        let bundle = Bundle(url: hostURL)
+        let metadata = AppMetadata(
+            bundleID: bundle?.bundleIdentifier,
+            name: (bundle?.object(
+                forInfoDictionaryKey: "CFBundleDisplayName"
+            ) as? String)
+                ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String),
+            icon: NSWorkspace.shared.icon(forFile: hostURL.path)
+        )
+        metadataCache[hostURL.path] = metadata
+        return metadata
     }
 
     private static func outermostAppURL(_ bundleURL: URL?) -> URL? {

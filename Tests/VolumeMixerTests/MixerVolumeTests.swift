@@ -31,6 +31,7 @@ final class MixerVolumeTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testDiscoversAProcessProducingAudio() throws {
         try XCTSkipIf(
             ProcessInfo.processInfo.environment["CI"] != nil,

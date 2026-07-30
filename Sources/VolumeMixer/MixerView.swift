@@ -74,6 +74,12 @@ struct MixerView: View {
             .padding(12)
         }
         .frame(width: 360)
+        .onAppear {
+            store.setMenuVisible(true)
+        }
+        .onDisappear {
+            store.setMenuVisible(false)
+        }
     }
 }
 
@@ -104,7 +110,12 @@ private struct MixerRow: View {
                         get: { Double(app.volume) },
                         set: { store.setVolume(for: app.id, to: $0) }
                     ),
-                    in: 0...1
+                    in: 0...1,
+                    onEditingChanged: { isEditing in
+                        if !isEditing {
+                            store.persistVolumes()
+                        }
+                    }
                 )
                 .accessibilityLabel("\(app.name) volume")
                 .accessibilityValue("\(Int((app.volume * 100).rounded())) percent")

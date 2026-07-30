@@ -4,12 +4,20 @@ import Combine
 import CoreAudio
 import Foundation
 
-struct MixerApp: Identifiable {
+struct MixerApp: Identifiable, Equatable {
     let id: String
     let name: String
     let icon: NSImage
     let volume: Float
     let error: String?
+
+    static func == (lhs: MixerApp, rhs: MixerApp) -> Bool {
+        lhs.id == rhs.id
+            && lhs.name == rhs.name
+            && lhs.volume == rhs.volume
+            && lhs.error == rhs.error
+            && lhs.icon === rhs.icon
+    }
 }
 
 enum MixerVolume {
@@ -40,6 +48,7 @@ final class MixerStore: ObservableObject {
     private var timer: Timer?
     private var outputDevice = kAudioObjectUnknown
     private var savedVolumes: [String: Double]
+    private var isMenuVisible = false
 
     init() {
         savedVolumes = MixerVolume.persistable(
@@ -59,15 +68,7 @@ final class MixerStore: ObservableObject {
                 self?.stopAllSessions()
             }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) {
-            [weak self] _ in
-            guard let self else {
-                return
-            }
-            Task { @MainActor in
-                self.refresh()
-            }
-        }
+        startTimer()
     }
 
     deinit {
@@ -75,6 +76,37 @@ final class MixerStore: ObservableObject {
         for session in sessions.values {
             _ = VMixerSessionDestroy(session)
         }
+    }
+
+    /// While the menu is closed the list is only polled to pick up apps that
+    /// start playing, which tolerates a slower interval.
+    func setMenuVisible(_ isVisible: Bool) {
+        guard isVisible != isMenuVisible else {
+            return
+        }
+        isMenuVisible = isVisible
+        if isVisible {
+            refresh()
+        }
+        startTimer()
+    }
+
+    private func startTimer() {
+        timer?.invalidate()
+        let timer = Timer.scheduledTimer(
+            withTimeInterval: isMenuVisible ? 1 : 5,
+            repeats: true
+        ) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            Task { @MainActor in
+                self.refresh()
+            }
+        }
+        // Let the system coalesce the wake-up with other timers.
+        timer.tolerance = 0.5
+        self.timer = timer
     }
 
     func setVolume(for appID: String, to rawValue: Double) {
@@ -88,13 +120,17 @@ final class MixerStore: ObservableObject {
         } else {
             savedVolumes[app.volumeKey] = Double(volume)
         }
+        apply(volume, to: app)
+        publishApps()
+    }
+
+    /// Called when a slider is released; dragging one would otherwise write to
+    /// disk on every step.
+    func persistVolumes() {
         UserDefaults.standard.set(
             MixerVolume.persistable(savedVolumes),
             forKey: "appVolumes"
         )
-
-        apply(volume, to: app)
-        publishApps()
     }
 
     func retry(_ appID: String) {
@@ -212,7 +248,7 @@ final class MixerStore: ObservableObject {
     }
 
     private func publishApps() {
-        apps = audioApps.values
+        let updated = audioApps.values
             .map { app in
                 MixerApp(
                     id: app.id,
@@ -225,5 +261,8 @@ final class MixerStore: ObservableObject {
             .sorted {
                 $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
             }
+        if updated != apps {
+            apps = updated
+        }
     }
 }
