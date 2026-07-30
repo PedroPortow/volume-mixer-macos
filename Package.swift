@@ -31,5 +31,6 @@ let package = Package(
             dependencies: ["VolumeMixer"]
         )
     ],
-    swiftLanguageVersions: [.v5]
+    swiftLanguageVersions: [.v5],
+    cxxLanguageStandard: .cxx11
 )
