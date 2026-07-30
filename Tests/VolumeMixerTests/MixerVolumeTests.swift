@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import XCTest
 @testable import VolumeMixer
@@ -8,6 +9,62 @@ final class MixerVolumeTests: XCTestCase {
         XCTAssertEqual(MixerVolume.normalized(0.42), 0.42, accuracy: 0.0001)
         XCTAssertEqual(MixerVolume.normalized(0.999), 1)
         XCTAssertEqual(MixerVolume.normalized(2), 1)
+    }
+
+    func testHelperProcessesResolveToTheirHostApp() {
+        XCTAssertEqual(
+            CoreAudio.outermostAppURL(URL(fileURLWithPath: """
+            /Applications/Google Chrome.app/Contents/Frameworks/\
+            Google Chrome Framework.framework/Versions/1/Helpers/\
+            Google Chrome Helper.app
+            """))?.path,
+            "/Applications/Google Chrome.app"
+        )
+        XCTAssertEqual(
+            CoreAudio.outermostAppURL(
+                URL(fileURLWithPath: "/System/Applications/Music.app")
+            )?.path,
+            "/System/Applications/Music.app"
+        )
+        XCTAssertNil(
+            CoreAudio.outermostAppURL(URL(fileURLWithPath: "/usr/bin/afplay"))
+        )
+        XCTAssertNil(CoreAudio.outermostAppURL(nil))
+    }
+
+    func testGainTaperKeepsTheEndsAndDipsTheMiddle() {
+        XCTAssertEqual(MixerVolume.gain(for: 0), 0)
+        XCTAssertEqual(MixerVolume.gain(for: 1), 1)
+        XCTAssertEqual(MixerVolume.gain(for: 0.5), 0.25, accuracy: 0.0001)
+    }
+
+    func testOnlyBundleKeyedVolumesPersist() {
+        XCTAssertEqual(
+            MixerVolume.persistable([
+                "bundle:com.apple.Music": 0.4,
+                "pid:1234": 0.7
+            ]),
+            ["bundle:com.apple.Music": 0.4]
+        )
+    }
+
+    func testAppEqualityDoesNotDependOnIconInstance() {
+        let first = MixerApp(
+            id: "pid:1234",
+            name: "afplay",
+            icon: NSImage(size: NSSize(width: 16, height: 16)),
+            volume: 0.5,
+            error: nil
+        )
+        let second = MixerApp(
+            id: "pid:1234",
+            name: "afplay",
+            icon: NSImage(size: NSSize(width: 16, height: 16)),
+            volume: 0.5,
+            error: nil
+        )
+
+        XCTAssertEqual(first, second)
     }
 
     func testAudioErrorsExplainActionableFailures() {
@@ -21,6 +78,7 @@ final class MixerVolumeTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testDiscoversAProcessProducingAudio() throws {
         try XCTSkipIf(
             ProcessInfo.processInfo.environment["CI"] != nil,

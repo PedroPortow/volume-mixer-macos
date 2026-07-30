@@ -4,18 +4,38 @@ import Combine
 import CoreAudio
 import Foundation
 
-struct MixerApp: Identifiable {
+struct MixerApp: Identifiable, Equatable {
     let id: String
     let name: String
     let icon: NSImage
     let volume: Float
     let error: String?
+
+    static func == (lhs: MixerApp, rhs: MixerApp) -> Bool {
+        lhs.id == rhs.id
+            && lhs.name == rhs.name
+            && lhs.volume == rhs.volume
+            && lhs.error == rhs.error
+    }
 }
 
 enum MixerVolume {
     static func normalized(_ value: Double) -> Float {
         let clamped = min(max(value, 0), 1)
         return clamped >= 0.995 ? 1 : Float(clamped)
+    }
+
+    /// A slider position maps to amplitude, where half-way is only about 6 dB
+    /// down and barely sounds quieter. Squaring approximates a fader taper, so
+    /// half-way lands near -12 dB.
+    static func gain(for position: Float) -> Float {
+        position * position
+    }
+
+    /// Volumes keyed by pid cannot be matched to the same app again, and a
+    /// recycled pid would inherit a stranger's volume, so only bundles persist.
+    static func persistable(_ volumes: [String: Double]) -> [String: Double] {
+        volumes.filter { $0.key.hasPrefix("bundle:") }
     }
 }
 
@@ -34,14 +54,48 @@ final class MixerStore: ObservableObject {
     private var timer: Timer?
     private var outputDevice = kAudioObjectUnknown
     private var savedVolumes: [String: Double]
+    private var isMenuVisible = false
 
     init() {
-        savedVolumes = UserDefaults.standard.dictionary(
-            forKey: "appVolumes"
-        ) as? [String: Double] ?? [:]
+        savedVolumes = MixerVolume.persistable(
+            UserDefaults.standard.dictionary(
+                forKey: "appVolumes"
+            ) as? [String: Double] ?? [:]
+        )
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) {
-            [weak self] _ in
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            // Terminating does not wait for a Task, and a leaked tap mutes the
+            // app it captures, so tear the sessions down synchronously.
+            MainActor.assumeIsolated {
+                self?.stopAllSessions()
+            }
+        }
+        startTimer()
+    }
+
+    /// While the menu is closed the list is only polled to pick up apps that
+    /// start playing, which tolerates a slower interval.
+    func setMenuVisible(_ isVisible: Bool) {
+        guard isVisible != isMenuVisible else {
+            return
+        }
+        isMenuVisible = isVisible
+        if isVisible {
+            refresh()
+        }
+        startTimer()
+    }
+
+    private func startTimer() {
+        timer?.invalidate()
+        let timer = Timer.scheduledTimer(
+            withTimeInterval: isMenuVisible ? 1 : 5,
+            repeats: true
+        ) { [weak self] _ in
             guard let self else {
                 return
             }
@@ -49,13 +103,9 @@ final class MixerStore: ObservableObject {
                 self.refresh()
             }
         }
-    }
-
-    deinit {
-        timer?.invalidate()
-        for session in sessions.values {
-            _ = VMixerSessionDestroy(session)
-        }
+        // Let the system coalesce the wake-up with other timers.
+        timer.tolerance = 0.5
+        self.timer = timer
     }
 
     func setVolume(for appID: String, to rawValue: Double) {
@@ -69,10 +119,19 @@ final class MixerStore: ObservableObject {
         } else {
             savedVolumes[app.volumeKey] = Double(volume)
         }
-        UserDefaults.standard.set(savedVolumes, forKey: "appVolumes")
-
-        apply(volume, to: app)
+        if errors[appID] == nil || sessions[appID] != nil || volume == 1 {
+            apply(volume, to: app)
+        }
         publishApps()
+    }
+
+    /// Called when a slider is released; dragging one would otherwise write to
+    /// disk on every step.
+    func persistVolumes() {
+        UserDefaults.standard.set(
+            MixerVolume.persistable(savedVolumes),
+            forKey: "appVolumes"
+        )
     }
 
     func retry(_ appID: String) {
@@ -109,11 +168,19 @@ final class MixerStore: ObservableObject {
                 _ = stopSession(appID)
             }
             errors = errors.filter { currentIDs.contains($0.key) }
-            audioApps = Dictionary(
+            let updatedAudioApps = Dictionary(
                 uniqueKeysWithValues: activeApps.map { ($0.id, $0) }
             )
+            for (appID, previousApp) in audioApps where appID.hasPrefix("pid:") {
+                if updatedAudioApps[appID]?.processIDs != previousApp.processIDs {
+                    savedVolumes.removeValue(forKey: appID)
+                }
+            }
+            audioApps = updatedAudioApps
 
-            for app in activeApps {
+            // A failed app keeps its error until the user retries; retrying here
+            // would hammer Core Audio once per refresh.
+            for app in activeApps where errors[app.id] == nil {
                 apply(volume(for: app), to: app)
             }
             publishApps()
@@ -132,7 +199,7 @@ final class MixerStore: ObservableObject {
 
         if let session = sessions[app.id] {
             if sessionProcessIDs[app.id] == app.processIDs {
-                VMixerSessionSetGain(session, volume)
+                VMixerSessionSetGain(session, MixerVolume.gain(for: volume))
                 return
             }
             guard stopSession(app.id) else {
@@ -145,7 +212,7 @@ final class MixerStore: ObservableObject {
             VMixerSessionCreate(
                 $0.baseAddress,
                 UInt32($0.count),
-                volume,
+                MixerVolume.gain(for: volume),
                 &status
             )
         }
@@ -188,7 +255,7 @@ final class MixerStore: ObservableObject {
     }
 
     private func publishApps() {
-        apps = audioApps.values
+        let updated = audioApps.values
             .map { app in
                 MixerApp(
                     id: app.id,
@@ -201,5 +268,8 @@ final class MixerStore: ObservableObject {
             .sorted {
                 $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
             }
+        if updated != apps {
+            apps = updated
+        }
     }
 }

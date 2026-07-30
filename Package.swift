@@ -20,6 +20,9 @@ let package = Package(
         .executableTarget(
             name: "VolumeMixer",
             dependencies: ["AudioBridge"],
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
+            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("CoreAudio"),

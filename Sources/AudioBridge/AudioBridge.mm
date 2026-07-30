@@ -13,6 +13,8 @@ struct VMixerSession {
     AudioObjectID aggregateID = kAudioObjectUnknown;
     AudioDeviceIOProcID ioProcID = nullptr;
     std::atomic<float> gain { 1.0f };
+    // Owned by the IO thread: the gain the previous buffer ended on.
+    float appliedGain = 1.0f;
 };
 
 static AudioObjectPropertyAddress PropertyAddress(
@@ -78,7 +80,8 @@ static OSStatus MixerIOProc(
     }
 
     auto *session = static_cast<VMixerSession *>(context);
-    const float gain = session->gain.load(std::memory_order_relaxed);
+    const float target = session->gain.load(std::memory_order_relaxed);
+    const float start = session->appliedGain;
     const UInt32 count = std::min(input->mNumberBuffers, output->mNumberBuffers);
 
     for (UInt32 index = 0; index < count; ++index) {
@@ -92,9 +95,19 @@ static OSStatus MixerIOProc(
         const UInt32 sampleCount = byteCount / sizeof(Float32);
         const auto *sourceSamples = static_cast<const Float32 *>(source.mData);
         auto *destinationSamples = static_cast<Float32 *>(destination.mData);
+        // Stepping straight to the new gain clicks, so each buffer ramps from
+        // the previous one's gain. Every channel ramps over the same span.
+        const float step = sampleCount > 0
+            ? (target - start) / static_cast<float>(sampleCount)
+            : 0.0f;
         for (UInt32 sample = 0; sample < sampleCount; ++sample) {
+            const float gain = start + step * static_cast<float>(sample);
             destinationSamples[sample] = sourceSamples[sample] * gain;
         }
+    }
+
+    if (count > 0) {
+        session->appliedGain = target;
     }
 
     return noErr;
