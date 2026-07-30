@@ -78,13 +78,6 @@ final class MixerStore: ObservableObject {
         startTimer()
     }
 
-    deinit {
-        timer?.invalidate()
-        for session in sessions.values {
-            _ = VMixerSessionDestroy(session)
-        }
-    }
-
     /// While the menu is closed the list is only polled to pick up apps that
     /// start playing, which tolerates a slower interval.
     func setMenuVisible(_ isVisible: Bool) {
